@@ -5,7 +5,7 @@ FastAPI API for **karshachamling.org**. It runs as a **Cloudflare Python Worker*
 
 It provides:
 - the public site's content
-- the `/admin` API: News, Events, Visitor Guide, Pages, Media, Messages, Donations, Users
+- the `/admin` API: News, Events, Projects, Visitor Guide, Pages, Media, Messages, Donations, Users
 - **Razorpay** donations
 
 ```
@@ -77,11 +77,11 @@ Schema changes go in a new numbered file in `migrations/`. Apply it with the sam
 
 | Area | Endpoints | Who |
 |---|---|---|
-| Public content | `GET /news`, `/news/{slug}`, `/events?when=upcoming\|past\|all`, `/events/{slug}`, `/guide`, `/pages`, `/pages/{slug}` | anyone (published only) |
+| Public content | `GET /news?category=&featured=`, `/news/{slug}`, `/events?when=upcoming\|past\|all&order=date\|lunar&category=&featured=`, `/events/{slug}`, `/projects?featured=`, `/projects/{slug}`, `/guide`, `/pages`, `/pages/{slug}` | anyone (published only) |
 | Contact | `POST /contact` | anyone (Turnstile-protected) |
-| Donations | `POST /donations/order`, `/donations/verify`, `/donations/webhook` | anyone / Razorpay |
+| Donations | `POST /donations/order` (optional `project_id`), `/donations/verify`, `/donations/webhook` | anyone / Razorpay |
 | Auth | `POST /auth/login`, `/auth/logout`, `/auth/password`, `GET /auth/me` | — |
-| Content admin | `GET/POST /admin/{news,events,guide,pages}`, `GET/PUT/DELETE /admin/{type}/{id}`, `POST /admin/guide/reorder` | editor, admin |
+| Content admin | `GET/POST /admin/{news,events,projects,guide,pages}`, `GET/PUT/DELETE /admin/{type}/{id}`, `POST /admin/{projects,guide}/reorder` | editor, admin |
 | Media | `GET/POST /admin/media`, `PATCH/DELETE /admin/media/{id}` | editor, admin |
 | Inbox | `GET /admin/dashboard`, `GET/PATCH/DELETE /admin/messages[/{id}]` | editor, admin |
 | Donations admin | `GET /admin/donations`, `/admin/donations/export.csv` | admin |
@@ -89,7 +89,19 @@ Schema changes go in a new numbered file in `migrations/`. Apply it with the sam
 
 **Content:** every item has English fields and Tibetan ones (`title_bo`, `summary_bo`,
 `body_bo`), a `draft`/`published` status and an optional cover image. Article HTML is
-sanitised on save.
+sanitised on save. Admin responses include `updated_by` (who saved it last); public ones don't.
+
+- **News** has a `category` (`monastery-life`, `teachings`, `heritage`, `projects` or empty).
+- **Events** have a `category` (`festival`, `prayer`, `observance`, `study` or empty) and
+  need a Gregorian date (`start_at`, optional `end_at`), a Tibetan lunar date (`lunar_month`
+  1–12, optional `lunar_day` and `lunar_day_end` 1–30, e.g. 28–29), or both. Without
+  `start_at` the event is marked `date_tbc` ("Gregorian date to be confirmed") and counts as
+  upcoming. `order=lunar` sorts the annual calendar by lunar month and day.
+- **Projects** are ordered by `position` (drag-and-drop via `/admin/projects/reorder`).
+- **Featured:** news, events and projects have `is_featured`. Only one item per type is
+  featured; featuring a new one un-features the previous one.
+- **Donations** can name a published project (`project_id`). Deleting the project keeps the
+  donation and clears the link.
 
 **Images:** each upload is stored in R2 as the original plus WebP versions 400, 1200 and
 2000 px wide. Uploads are limited to 15 MB. An image that is still in use can't be deleted

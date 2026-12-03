@@ -149,6 +149,112 @@ def test_deleting_content(admin):
     assert admin.get(f"/admin/news/{item['id']}").status_code == 404
 
 
+def test_projects_add_edit_reorder_delete(admin, editor, client):
+    ids = []
+    for title in ("Dorjee Zong Nunnery", "Summer MIGA Symposium", "Nalanda Institute"):
+        r = admin.post("/admin/projects", json={"title": title, "status": "published"})
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["id"])
+    titles = lambda: [p["title"] for p in client.get("/projects").json()]  # noqa: E731
+    assert titles() == ["Dorjee Zong Nunnery", "Summer MIGA Symposium", "Nalanda Institute"]
+    assert admin.post("/admin/projects/reorder", json={"ids": ids[::-1]}).status_code == 204
+    assert titles() == ["Nalanda Institute", "Summer MIGA Symposium", "Dorjee Zong Nunnery"]
+
+    # Editors can edit; the admin list shows who edited last, the public site does not
+    item = editor.get(f"/admin/projects/{ids[1]}").json()
+    item["summary"] = "Teachings and debate each summer."
+    r = editor.put(f"/admin/projects/{ids[1]}", json=item)
+    assert r.status_code == 200, r.text
+    assert r.json()["updated_by"]["name"] == "Editor"
+    public = client.get("/projects/summer-miga-symposium").json()
+    assert public["summary"] == "Teachings and debate each summer."
+    assert "updated_by" not in public
+
+    # Drafts are hidden; deleting removes the project from the site
+    item["status"] = "draft"
+    editor.put(f"/admin/projects/{ids[1]}", json=item)
+    assert client.get("/projects/summer-miga-symposium").status_code == 404
+    assert admin.get("/admin/dashboard").json()["projects_drafts"] == 1
+    assert editor.delete(f"/admin/projects/{ids[0]}").status_code == 204
+    assert titles() == ["Nalanda Institute"]
+
+
+def test_only_one_featured_item(admin, client):
+    a = admin.post(
+        "/admin/projects", json={"title": "A", "status": "published", "is_featured": True}
+    ).json()
+    b = admin.post(
+        "/admin/projects", json={"title": "B", "status": "published", "is_featured": True}
+    ).json()
+    assert [p["title"] for p in client.get("/projects?featured=true").json()] == ["B"]
+    assert admin.get(f"/admin/projects/{a['id']}").json()["is_featured"] is False
+    assert b["is_featured"] is True
+
+
+def test_news_categories(admin, client):
+    for title, cat in (("Lineages", "teachings"), ("Wall paintings", "heritage"), ("Misc", "")):
+        r = admin.post("/admin/news", json={"title": title, "category": cat, "status": "published"})
+        assert r.status_code == 201, r.text
+    assert [n["title"] for n in client.get("/news?category=teachings").json()["items"]] == [
+        "Lineages"
+    ]
+    assert admin.get("/admin/news?category=heritage").json()["total"] == 1
+    assert admin.post("/admin/news", json={"title": "X", "category": "sports"}).status_code == 422
+    assert client.get("/news?category=sports").status_code == 422
+    assert admin.get("/admin/pages?category=heritage").status_code == 422
+
+
+def test_events_with_lunar_dates(admin, client):
+    def add(**event):
+        r = admin.post("/admin/events", json={"status": "published", **event})
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    cham = add(title="Cham masked dance", category="festival", lunar_month=5, lunar_day=28,
+               lunar_day_end=29)  # fmt: skip
+    assert (cham["start_at"], cham["date_tbc"]) == (None, True)  # no Gregorian date yet
+    add(title="Chotrul-Monlam-Chenmo", category="prayer", lunar_month=1, lunar_day=1)
+    add(title="Gutor offering puja", category="festival", lunar_month=12, lunar_day=29)
+    add(title="Losar 2099", start_at="2099-02-01T00:00:00Z", lunar_month=1, lunar_day=1)
+    add(title="Old puja", start_at="2020-01-10T00:00:00Z")
+
+    def titles(query: str) -> list[str]:
+        return [e["title"] for e in client.get(f"/events?{query}").json()["items"]]
+
+    # Undated (lunar-only) events count as upcoming and come after dated ones
+    assert titles("when=upcoming") == [
+        "Losar 2099", "Chotrul-Monlam-Chenmo", "Cham masked dance", "Gutor offering puja"
+    ]  # fmt: skip
+    assert titles("when=past") == ["Old puja"]
+    assert titles("when=all&order=lunar") == [
+        "Chotrul-Monlam-Chenmo", "Losar 2099", "Cham masked dance", "Gutor offering puja",
+        "Old puja",
+    ]  # fmt: skip
+    assert titles("category=festival") == ["Cham masked dance", "Gutor offering puja"]
+    assert client.get("/events/cham-masked-dance").json()["lunar_day_end"] == 29
+
+    for bad in (
+        {"title": "No date"},
+        {"title": "Day only", "lunar_day": 3},
+        {"title": "Backwards", "lunar_month": 5, "lunar_day": 29, "lunar_day_end": 28},
+        {"title": "End only", "lunar_month": 5, "end_at": "2099-01-01T00:00:00Z"},
+        {"title": "Bad month", "lunar_month": 13},
+    ):
+        assert admin.post("/admin/events", json=bad).status_code == 422, bad
+
+
+def test_editing_and_deleting_events(admin, client):
+    item = admin.post(
+        "/admin/events", json={"title": "Mahakala", "lunar_month": 2, "status": "published"}
+    ).json()
+    item.update(lunar_day=25, start_at="2099-03-25T00:00:00Z", date_tbc=False)
+    r = admin.put(f"/admin/events/{item['id']}", json=item)
+    assert r.status_code == 200, r.text
+    assert (r.json()["start_at"], r.json()["date_tbc"]) == ("2099-03-25T00:00:00Z", False)
+    assert admin.delete(f"/admin/events/{item['id']}").status_code == 204
+    assert client.get("/events/mahakala").status_code == 404
+
+
 # ---------- Media ----------
 
 
@@ -272,6 +378,34 @@ def test_razorpay_error_is_reported(client, monkeypatch):
     monkeypatch.setattr(http, "post", failing_post)
     r = client.post("/donations/order", json={"amount_inr": 100, "name": "A", "email": "a@b.org"})
     assert r.status_code == 502
+
+
+def test_donation_to_a_project(admin, client, monkeypatch):
+    calls = []
+
+    async def fake_post(url, **kw):
+        calls.append(kw)
+        return http.HttpResponse(200, json.dumps({"id": f"order_{len(calls)}"}))
+
+    monkeypatch.setattr(http, "post", fake_post)
+    draft = admin.post("/admin/projects", json={"title": "Secret"}).json()
+    project = admin.post(
+        "/admin/projects", json={"title": "Nalanda Institute", "status": "published"}
+    ).json()
+    order = {"amount_inr": 5000, "name": "Dolma", "email": "dolma@example.org"}
+    for bad_id in (draft["id"], 999):
+        r = client.post("/donations/order", json={**order, "project_id": bad_id})
+        assert r.status_code == 422
+    r = client.post("/donations/order", json={**order, "project_id": project["id"]})
+    assert r.status_code == 201, r.text
+    assert calls[0]["json_body"]["notes"]["project"] == "nalanda-institute"
+
+    rows = admin.get("/admin/donations?status=created").json()["items"]
+    assert rows[0]["project_id"] == project["id"]
+    assert "Nalanda Institute" in admin.get("/admin/donations/export.csv?status=created").text
+    # Deleting the project keeps the donation record
+    assert admin.delete(f"/admin/projects/{project['id']}").status_code == 204
+    assert admin.get("/admin/donations?status=created").json()["items"][0]["project_id"] is None
 
 
 def test_minimum_donation(client):

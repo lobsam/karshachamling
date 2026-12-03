@@ -6,6 +6,9 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 T = TypeVar("T")
 Status = Literal["draft", "published"]
 Role = Literal["admin", "editor"]
+# "" means no category. The website shows these as filter chips.
+NewsCategory = Literal["", "monastery-life", "teachings", "heritage", "projects"]
+EventCategory = Literal["", "festival", "prayer", "observance", "study"]
 
 
 class Paginated(BaseModel, Generic[T]):
@@ -109,24 +112,52 @@ class ContentOut(BaseModel):
     updated_at: datetime
 
 
+class UserBrief(BaseModel):
+    id: int
+    name: str
+
+
+class EditedBy(BaseModel):
+    """Added to admin responses only, so editors' names are not published."""
+
+    updated_by: UserBrief | None = None
+
+
 class NewsIn(ContentIn):
     published_at: datetime | None = None
+    category: NewsCategory = ""
+    is_featured: bool = False
 
 
 class NewsOut(ContentOut):
     published_at: datetime | None
+    category: NewsCategory
+    is_featured: bool
 
 
 class EventIn(ContentIn):
-    start_at: datetime
+    # Give a Gregorian date, a Tibetan lunar date, or both
+    start_at: datetime | None = None
     end_at: datetime | None = None
+    date_tbc: bool = False
+    lunar_month: int | None = Field(default=None, ge=1, le=12)
+    lunar_day: int | None = Field(default=None, ge=1, le=30)
+    lunar_day_end: int | None = Field(default=None, ge=1, le=30)
+    category: EventCategory = ""
+    is_featured: bool = False
     location: str = ""
     location_bo: str = ""
 
 
 class EventOut(ContentOut):
-    start_at: datetime
+    start_at: datetime | None
     end_at: datetime | None
+    date_tbc: bool
+    lunar_month: int | None
+    lunar_day: int | None
+    lunar_day_end: int | None
+    category: EventCategory
+    is_featured: bool
     location: str
     location_bo: str
 
@@ -144,6 +175,36 @@ class PageIn(ContentIn):
 
 
 class PageOut(ContentOut):
+    pass
+
+
+class ProjectIn(ContentIn):
+    position: int | None = None
+    is_featured: bool = False
+
+
+class ProjectOut(ContentOut):
+    position: int
+    is_featured: bool
+
+
+class NewsAdminOut(NewsOut, EditedBy):
+    pass
+
+
+class EventAdminOut(EventOut, EditedBy):
+    pass
+
+
+class GuideAdminOut(GuideOut, EditedBy):
+    pass
+
+
+class PageAdminOut(PageOut, EditedBy):
+    pass
+
+
+class ProjectAdminOut(ProjectOut, EditedBy):
     pass
 
 
@@ -184,6 +245,7 @@ class DonationOrderIn(BaseModel):
     pan: str = Field(default="", max_length=20)
     address: str = Field(default="", max_length=2000)
     message: str = Field(default="", max_length=2000)
+    project_id: int | None = None  # give to a specific project
 
 
 class DonationOrderOut(BaseModel):
@@ -212,6 +274,7 @@ class DonationOut(BaseModel):
     donor_pan: str
     donor_address: str
     message: str
+    project_id: int | None
     status: str
     created_at: datetime
     paid_at: datetime | None
@@ -221,6 +284,8 @@ class DashboardOut(BaseModel):
     news_published: int
     news_drafts: int
     upcoming_events: int
+    projects_published: int
+    projects_drafts: int
     guide_sections: int
     media_count: int
     unread_messages: int

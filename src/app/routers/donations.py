@@ -39,16 +39,20 @@ async def create_order(data: schemas.DonationOrderIn, ctx: Ctx = Depends(get_ctx
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"Minimum donation is ₹{s.min_donation_inr}"
         )
+    notes = {"purpose": "donation", "donor": data.name[:200]}
+    if data.project_id is not None:
+        project = await ctx.db.first(
+            "SELECT slug FROM projects WHERE id = ? AND status = 'published'", data.project_id
+        )
+        if not project:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Project not found")
+        notes["project"] = project["slug"]
     amount_paise = data.amount_inr * 100
     try:
         r = await http.post(
             f"{RAZORPAY_API}/orders",
             basic_auth=(s.razorpay_key_id, s.razorpay_key_secret),
-            json_body={
-                "amount": amount_paise,
-                "currency": "INR",
-                "notes": {"purpose": "donation", "donor": data.name[:200]},
-            },
+            json_body={"amount": amount_paise, "currency": "INR", "notes": notes},
         )
     except http.HttpError as e:
         log.exception("Razorpay order creation failed")
@@ -61,10 +65,10 @@ async def create_order(data: schemas.DonationOrderIn, ctx: Ctx = Depends(get_ctx
     order_id = r.json()["id"]
     await ctx.db.run(
         "INSERT INTO donations (razorpay_order_id, amount_paise, currency, donor_name, "
-        "donor_email, donor_phone, donor_pan, donor_address, message) "
-        "VALUES (?, ?, 'INR', ?, ?, ?, ?, ?, ?)",
+        "donor_email, donor_phone, donor_pan, donor_address, message, project_id) "
+        "VALUES (?, ?, 'INR', ?, ?, ?, ?, ?, ?, ?)",
         order_id, amount_paise, data.name, data.email, data.phone, data.pan.upper(),
-        data.address, data.message,
+        data.address, data.message, data.project_id,
     )  # fmt: skip
     return {
         "order_id": order_id,
