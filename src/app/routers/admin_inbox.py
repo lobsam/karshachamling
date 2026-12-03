@@ -27,7 +27,16 @@ async def dashboard(ctx: Ctx = Depends(get_ctx), user: dict = Depends(get_curren
         ),
         news_drafts=await _count(ctx, "SELECT COUNT(*) AS n FROM news WHERE status = 'draft'"),
         upcoming_events=await _count(
-            ctx, "SELECT COUNT(*) AS n FROM events WHERE COALESCE(end_at, start_at) >= ?", now_iso()
+            ctx,
+            "SELECT COUNT(*) AS n FROM events "
+            "WHERE COALESCE(end_at, start_at) >= ? OR start_at IS NULL",
+            now_iso(),
+        ),
+        projects_published=await _count(
+            ctx, "SELECT COUNT(*) AS n FROM projects WHERE status = 'published'"
+        ),
+        projects_drafts=await _count(
+            ctx, "SELECT COUNT(*) AS n FROM projects WHERE status = 'draft'"
         ),
         guide_sections=await _count(ctx, "SELECT COUNT(*) AS n FROM guide_sections"),
         media_count=await _count(ctx, "SELECT COUNT(*) AS n FROM media"),
@@ -121,16 +130,17 @@ async def export_donations(
     rows = await ctx.db.all(f"SELECT * FROM donations WHERE {where} ORDER BY id", *params)
     buf = io.StringIO()
     w = csv.writer(buf)
+    projects = {p["id"]: p["title"] for p in await ctx.db.all("SELECT id, title FROM projects")}
     w.writerow([
         "id", "date", "status", "amount_inr", "name", "email", "phone", "pan", "address",
-        "message", "razorpay_order_id", "razorpay_payment_id", "source",
+        "message", "project", "razorpay_order_id", "razorpay_payment_id", "source",
     ])  # fmt: skip
     for d in rows:
         w.writerow([
             d["id"], d["paid_at"] or d["created_at"], d["status"], d["amount_paise"] / 100,
             d["donor_name"], d["donor_email"], d["donor_phone"], d["donor_pan"],
-            d["donor_address"], d["message"], d["razorpay_order_id"] or "",
-            d["razorpay_payment_id"] or "", d["source"],
+            d["donor_address"], d["message"], projects.get(d["project_id"], ""),
+            d["razorpay_order_id"] or "", d["razorpay_payment_id"] or "", d["source"],
         ])  # fmt: skip
     filename = f"donations-{datetime.now(UTC):%Y-%m-%d}.csv"
     return Response(

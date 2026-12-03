@@ -33,11 +33,27 @@ async def _one(ctx: Ctx, table: str, slug: str) -> dict:
     return (await attach_covers(ctx.db, [row], ctx.settings.media_public_base_url))[0]
 
 
+def _filters(**values) -> tuple[list[str], list]:
+    """SQL conditions for the optional filters that were given."""
+    where, params = [], []
+    for column, value in values.items():
+        if value is not None:
+            where.append(f"{column} = ?")
+            params.append(value)
+    return where, params
+
+
 @router.get("/news", response_model=schemas.Paginated[schemas.NewsOut])
 async def list_news(
-    page: int = Query(1, ge=1), limit: int = Query(12, ge=1, le=100), ctx: Ctx = Depends(get_ctx)
+    category: schemas.NewsCategory | None = None,
+    featured: bool | None = None,
+    page: int = Query(1, ge=1),
+    limit: int = Query(12, ge=1, le=100),
+    ctx: Ctx = Depends(get_ctx),
 ):
-    return await _list(ctx, "news", "1 = 1", [], "published_at DESC, id DESC", page, limit)
+    where, params = _filters(category=category, is_featured=featured)
+    w = " AND ".join(where) or "1 = 1"
+    return await _list(ctx, "news", w, params, "published_at DESC, id DESC", page, limit)
 
 
 @router.get("/news/{slug}", response_model=schemas.NewsOut)
@@ -45,25 +61,55 @@ async def get_news(slug: str, ctx: Ctx = Depends(get_ctx)):
     return await _one(ctx, "news", slug)
 
 
+LUNAR_ORDER = "lunar_month IS NULL, lunar_month, lunar_day IS NULL, lunar_day"
+
+
 @router.get("/events", response_model=schemas.Paginated[schemas.EventOut])
 async def list_events(
     when: Literal["upcoming", "past", "all"] = "upcoming",
+    order: Literal["date", "lunar"] = Query(
+        "date", description="`lunar` sorts by Tibetan lunar month and day (annual calendar)"
+    ),
+    category: schemas.EventCategory | None = None,
+    featured: bool | None = None,
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     ctx: Ctx = Depends(get_ctx),
 ):
-    # An event is "upcoming" until it has finished (end_at, or start_at if no end)
+    where, params = _filters(category=category, is_featured=featured)
+    # An event is "upcoming" until it has finished (end_at, or start_at if no end).
+    # Events without a Gregorian date yet (only a lunar date) count as upcoming.
     ends = "COALESCE(end_at, start_at)"
     if when == "upcoming":
-        return await _list(ctx, "events", f"{ends} >= ?", [now_iso()], "start_at ASC", page, limit)
-    if when == "past":
-        return await _list(ctx, "events", f"{ends} < ?", [now_iso()], "start_at DESC", page, limit)
-    return await _list(ctx, "events", "1 = 1", [], "start_at DESC", page, limit)
+        where.append(f"({ends} >= ? OR start_at IS NULL)")
+        params.append(now_iso())
+        by_date = "start_at IS NULL, start_at ASC, " + LUNAR_ORDER
+    elif when == "past":
+        where.append(f"{ends} < ?")
+        params.append(now_iso())
+        by_date = "start_at DESC"
+    else:
+        by_date = "start_at IS NULL, start_at DESC, " + LUNAR_ORDER
+    sort = f"{LUNAR_ORDER}, start_at ASC" if order == "lunar" else by_date
+    w = " AND ".join(where) or "1 = 1"
+    return await _list(ctx, "events", w, params, f"{sort}, id", page, limit)
 
 
 @router.get("/events/{slug}", response_model=schemas.EventOut)
 async def get_event(slug: str, ctx: Ctx = Depends(get_ctx)):
     return await _one(ctx, "events", slug)
+
+
+@router.get("/projects", response_model=list[schemas.ProjectOut])
+async def list_projects(featured: bool | None = None, ctx: Ctx = Depends(get_ctx)):
+    where, params = _filters(is_featured=featured)
+    w = " AND ".join(where) or "1 = 1"
+    return (await _list(ctx, "projects", w, params, "position, id", 1, 200))["items"]
+
+
+@router.get("/projects/{slug}", response_model=schemas.ProjectOut)
+async def get_project(slug: str, ctx: Ctx = Depends(get_ctx)):
+    return await _one(ctx, "projects", slug)
 
 
 @router.get("/guide", response_model=list[schemas.GuideOut])

@@ -10,7 +10,7 @@ from app.media_repo import media_out
 from app.security import get_current_user
 
 router = APIRouter(prefix="/admin/media", tags=["admin:media"])
-CONTENT_TABLES = ("news", "events", "guide_sections", "pages")
+CONTENT_TABLES = ("news", "events", "projects", "guide_sections", "pages")
 
 
 async def _load(ctx: Ctx, media_id: int) -> dict:
