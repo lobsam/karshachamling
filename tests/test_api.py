@@ -3,6 +3,7 @@ import hmac
 import io
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -319,6 +320,30 @@ def _sign(secret: str, data: bytes) -> str:
     return hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()
 
 
+DONATION = {"amount_inr": 100, "name": "A", "email": "a@b.org", "indian_citizen": True}
+
+
+def _webhook(client, event: str, **payment):
+    entity = {"id": "pay_1", "order_id": "order_1", **payment}
+    body = json.dumps({"event": event, "payload": {"payment": {"entity": entity}}}).encode()
+    sig = _sign("test_webhook_secret", body)
+    r = client.post("/donations/webhook", content=body, headers={"x-razorpay-signature": sig})
+    assert r.status_code == 200
+
+
+@pytest.fixture
+def posts(monkeypatch):
+    """Fake outbound HTTP: Razorpay creates order_1, everything else says OK."""
+    calls = []
+
+    async def fake_post(url, **kw):
+        calls.append((url, kw))
+        return http.HttpResponse(200, json.dumps({"id": "order_1", "success": False}))
+
+    monkeypatch.setattr(http, "post", fake_post)
+    return calls
+
+
 def test_donation_flow(admin, client, monkeypatch):
     calls = []
 
@@ -334,6 +359,8 @@ def test_donation_flow(admin, client, monkeypatch):
             "name": "Tenzin",
             "email": "tenzin@example.org",
             "pan": "abcde1234f",
+            "address": "Leh, Ladakh",
+            "indian_citizen": True,
         },
     )
     assert r.status_code == 201, r.text
@@ -342,6 +369,7 @@ def test_donation_flow(admin, client, monkeypatch):
         "currency": "INR",
     }  # fmt: skip
     assert calls[0][1]["json_body"]["amount"] == 50100
+    assert calls[0][1]["json_body"]["payment"]["capture"] == "automatic"
     assert calls[0][1]["basic_auth"] == ("rzp_test_key", "test_key_secret")
 
     bad = {
@@ -371,12 +399,60 @@ def test_donation_flow(admin, client, monkeypatch):
     assert "Tenzin" in csv.text and csv.headers["content-type"].startswith("text/csv")
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"indian_citizen": False},
+        {"pan": "12345", "address": "Leh"},
+        {"pan": "ABCDE1234F"},  # an 80G receipt needs the address too
+    ],
+)
+def test_donation_details_are_checked(client, posts, change):
+    assert client.post("/donations/order", json={**DONATION, **change}).status_code == 422
+    assert posts == []  # Razorpay is never called
+
+
+def test_donation_spam_check(ctx, client, posts):
+    ctx.settings.turnstile_secret = "turnstile"
+    assert client.post("/donations/order", json=DONATION).status_code == 400
+    assert [url for url, _ in posts] == [
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+    ]
+
+
+def test_donation_emails_are_sent_once(ctx, client, posts):
+    ctx.settings.resend_api_key = "re_test"
+    ctx.settings.email_from = "Karsha <web@example.org>"
+    ctx.settings.notify_email = "office@example.org"
+    client.post("/donations/order", json=DONATION)
+    for event in ("payment.captured", "order.paid", "payment.captured"):
+        _webhook(client, event)
+    emails = [kw["json_body"] for url, kw in posts if "resend" in url]
+    assert [e["to"] for e in emails] == [["a@b.org"], ["office@example.org"]]
+    assert "₹100.00" in emails[0]["text"] and "pay_1" in emails[0]["text"]
+
+
+def test_refunds_reduce_the_total(admin, client, posts):
+    client.post("/donations/order", json=DONATION)
+    _webhook(client, "payment.captured")
+    assert admin.get("/admin/donations?status=refunded").json()["total"] == 0
+    _webhook(client, "refund.processed", amount_refunded=4000)
+    assert admin.get("/admin/dashboard").json()["donations_paid_total_paise"] == 6000
+    _webhook(client, "refund.processed", amount_refunded=10000)
+    _webhook(client, "refund.processed", amount_refunded=4000)  # arrives late
+    _webhook(client, "payment.failed")  # an earlier attempt: must not undo "paid"
+    d = admin.get("/admin/donations?status=refunded").json()["items"][0]
+    assert (d["status"], d["refunded_paise"], d["indian_citizen"]) == ("paid", 10000, True)
+    dash = admin.get("/admin/dashboard").json()
+    assert (dash["donations_paid_count"], dash["donations_paid_total_paise"]) == (0, 0)
+
+
 def test_razorpay_error_is_reported(client, monkeypatch):
     async def failing_post(url, **kw):
         return http.HttpResponse(401, '{"error": "bad key"}')
 
     monkeypatch.setattr(http, "post", failing_post)
-    r = client.post("/donations/order", json={"amount_inr": 100, "name": "A", "email": "a@b.org"})
+    r = client.post("/donations/order", json=DONATION)
     assert r.status_code == 502
 
 
@@ -392,7 +468,7 @@ def test_donation_to_a_project(admin, client, monkeypatch):
     project = admin.post(
         "/admin/projects", json={"title": "Nalanda Institute", "status": "published"}
     ).json()
-    order = {"amount_inr": 5000, "name": "Dolma", "email": "dolma@example.org"}
+    order = {**DONATION, "amount_inr": 5000, "name": "Dolma"}
     for bad_id in (draft["id"], 999):
         r = client.post("/donations/order", json={**order, "project_id": bad_id})
         assert r.status_code == 422

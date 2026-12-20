@@ -1,7 +1,8 @@
+import re
 from datetime import datetime
 from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 T = TypeVar("T")
 Status = Literal["draft", "published"]
@@ -246,6 +247,22 @@ class DonationOrderIn(BaseModel):
     address: str = Field(default="", max_length=2000)
     message: str = Field(default="", max_length=2000)
     project_id: int | None = None  # give to a specific project
+    indian_citizen: bool = False  # must be confirmed: foreign donations need FCRA registration
+    turnstile_token: str = ""
+
+    @field_validator("pan")
+    @classmethod
+    def _valid_pan(cls, v: str) -> str:
+        v = v.replace(" ", "").upper()
+        if v and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", v):
+            raise ValueError("PAN must look like ABCDE1234F")
+        return v
+
+    @model_validator(mode="after")
+    def _address_for_80g(self) -> "DonationOrderIn":
+        if self.pan and not self.address.strip():
+            raise ValueError("An address is needed with the PAN for an 80G receipt")
+        return self
 
 
 class DonationOrderOut(BaseModel):
@@ -267,12 +284,14 @@ class DonationOut(BaseModel):
     razorpay_order_id: str | None
     razorpay_payment_id: str | None
     amount_paise: int
+    refunded_paise: int
     currency: str
     donor_name: str
     donor_email: str
     donor_phone: str
     donor_pan: str
     donor_address: str
+    indian_citizen: bool
     message: str
     project_id: int | None
     status: str

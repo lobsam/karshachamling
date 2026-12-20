@@ -39,7 +39,9 @@
 			"vars": {
 				"ENV": "production",
 				"CORS_ORIGINS": "https://karshachamling.org,https://www.karshachamling.org,https://karshachamling-frontend.sanduplobzang.workers.dev",
-				"MEDIA_PUBLIC_BASE_URL": "https://media.karshachamling.org",
+				// Worker-served images until media.karshachamling.org is attached to the R2 bucket
+				// (then switch back to "https://media.karshachamling.org").
+				"MEDIA_PUBLIC_BASE_URL": "https://karshachamling-api-production.sanduplobzang.workers.dev/media",
 				"MAX_UPLOAD_MB": "15",
 				"MIN_DONATION_INR": "10",
 				"ENABLE_DOCS": "true"

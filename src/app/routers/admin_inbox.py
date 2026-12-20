@@ -46,8 +46,8 @@ async def dashboard(ctx: Ctx = Depends(get_ctx), user: dict = Depends(get_curren
     )
     if user["role"] == "admin":  # donor details are admin-only
         row = await ctx.db.first(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total "
-            "FROM donations WHERE status = 'paid'"
+            "SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise - refunded_paise), 0) AS total "
+            "FROM donations WHERE status = 'paid' AND refunded_paise < amount_paise"
         )
         out.donations_paid_count = row["n"]
         out.donations_paid_total_paise = row["total"]
@@ -100,6 +100,8 @@ async def delete_message(msg_id: int, ctx: Ctx = Depends(get_ctx), _=Depends(get
 
 
 def _donation_filter(status_: str | None) -> tuple[str, list]:
+    if status_ == "refunded":  # fully or partly; these also stay in "paid"
+        return "refunded_paise > 0", []
     return ("status = ?", [status_]) if status_ else ("1 = 1", [])
 
 
@@ -132,14 +134,17 @@ async def export_donations(
     w = csv.writer(buf)
     projects = {p["id"]: p["title"] for p in await ctx.db.all("SELECT id, title FROM projects")}
     w.writerow([
-        "id", "date", "status", "amount_inr", "name", "email", "phone", "pan", "address",
-        "message", "project", "razorpay_order_id", "razorpay_payment_id", "source",
+        "id", "date", "status", "amount_inr", "refunded_inr", "name", "email",
+        "phone", "pan", "address", "indian_citizen", "message", "project",
+        "razorpay_order_id", "razorpay_payment_id", "source",
     ])  # fmt: skip
     for d in rows:
         w.writerow([
             d["id"], d["paid_at"] or d["created_at"], d["status"], d["amount_paise"] / 100,
+            d["refunded_paise"] / 100,
             d["donor_name"], d["donor_email"], d["donor_phone"], d["donor_pan"],
-            d["donor_address"], d["message"], projects.get(d["project_id"], ""),
+            d["donor_address"], "yes" if d["indian_citizen"] else "", d["message"],
+            projects.get(d["project_id"], ""),
             d["razorpay_order_id"] or "", d["razorpay_payment_id"] or "", d["source"],
         ])  # fmt: skip
     filename = f"donations-{datetime.now(UTC):%Y-%m-%d}.csv"

@@ -1,18 +1,18 @@
 """Read-only endpoints for the public website (published content only), plus the contact form."""
 
-import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 
-from app import http, schemas
+from app import schemas
 from app.context import Ctx, get_ctx
 from app.db import now_iso
+from app.mailer import send_email
 from app.media_repo import attach_covers
+from app.turnstile import check_turnstile
 
 router = APIRouter(tags=["public"])
-log = logging.getLogger(__name__)
 
 
 async def _list(ctx: Ctx, table: str, where: str, params: list, order: str, page: int, limit: int):
@@ -142,49 +142,20 @@ async def serve_media(key: str, ctx: Ctx = Depends(get_ctx)):
 # ---------- Contact form ----------
 
 
-async def _verify_turnstile(ctx: Ctx, token: str, ip: str | None) -> bool:
-    secret = ctx.settings.turnstile_secret
-    if not secret:
-        return True
-    try:
-        r = await http.post(
-            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-            form={"secret": secret, "response": token, "remoteip": ip or ""},
-        )
-        return bool(r.json().get("success"))
-    except (http.HttpError, ValueError):
-        log.exception("Turnstile verification failed")
-        return False
-
-
 async def _notify_new_message(ctx: Ctx, msg: dict) -> None:
-    s = ctx.settings
-    if not (s.resend_api_key and s.email_from and s.notify_email):
-        return
-    try:
-        r = await http.post(
-            "https://api.resend.com/emails",
-            headers={"Authorization": f"Bearer {s.resend_api_key}"},
-            json_body={
-                "from": s.email_from,
-                "to": [s.notify_email],
-                "reply_to": msg["email"],
-                "subject": f"[Website] {msg['subject'] or 'New message'} — {msg['name']}",
-                "text": f"From: {msg['name']} <{msg['email']}>\n\n{msg['message']}\n\n"
-                f"(Message #{msg['id']} in /admin/messages)",
-            },
-        )
-        if not r.ok:
-            log.error("Resend returned %s: %s", r.status, r.text[:300])
-    except http.HttpError:
-        log.exception("Could not send contact notification email")
+    await send_email(
+        ctx.settings,
+        to=ctx.settings.notify_email,
+        reply_to=msg["email"],
+        subject=f"[Website] {msg['subject'] or 'New message'} — {msg['name']}",
+        text=f"From: {msg['name']} <{msg['email']}>\n\n{msg['message']}\n\n"
+        f"(Message #{msg['id']} in /admin/messages)",
+    )
 
 
 @router.post("/contact", status_code=status.HTTP_201_CREATED)
 async def contact(data: schemas.ContactIn, request: Request, ctx: Ctx = Depends(get_ctx)):
-    ip = request.headers.get("cf-connecting-ip")
-    if not await _verify_turnstile(ctx, data.turnstile_token, ip):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Spam check failed, please try again")
+    await check_turnstile(ctx, data.turnstile_token, request)
     msg = await ctx.db.first(
         "INSERT INTO contact_messages (name, email, subject, message) VALUES (?, ?, ?, ?) "
         "RETURNING *",

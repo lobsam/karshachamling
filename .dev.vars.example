@@ -8,13 +8,13 @@ RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=
 RAZORPAY_WEBHOOK_SECRET=
 
-# Cloudflare Turnstile secret for the contact form; empty = no spam check
+# Cloudflare Turnstile secret for the contact and donation forms; empty = no spam check
 TURNSTILE_SECRET=
 
 # Cloudflare Pages deploy hook URL; empty = don't rebuild the site on publish
 CF_PAGES_DEPLOY_HOOK=
 
-# Email notification for new contact messages (https://resend.com); empty = off
+# Emails for contact messages and donations (https://resend.com); empty = off
 RESEND_API_KEY=
 EMAIL_FROM=
 NOTIFY_EMAIL=

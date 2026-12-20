@@ -44,6 +44,19 @@ npx wrangler d1 execute karshachamling --local --command \
 For the real database, use `--remote` instead of `--local`. Once you're signed in, create
 more users from `/admin/users`.
 
+### Test donations (no real money)
+
+1. In the Razorpay dashboard, switch to **Test mode** and create API keys (Account & Settings →
+   API keys).
+2. Put `RAZORPAY_KEY_ID` (starts with `rzp_test_`) and `RAZORPAY_KEY_SECRET` in `.dev.vars`,
+   then restart `pywrangler dev`.
+3. Open http://localhost:5173/donate and pay with one of Razorpay's
+   [test cards](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/#2-test-integration)
+   or the UPI ID `success@razorpay`. The donation appears in `/admin/donations`.
+
+Razorpay can't reach `localhost`, so webhooks (and therefore refunds) don't arrive locally. The
+browser confirms the payment instead.
+
 ## Deploy to Cloudflare
 
 You need the **Workers Paid** plan ($5/month). The free plan allows only 10 ms of CPU per
@@ -66,8 +79,11 @@ request, which is too little for password hashing and image resizing.
    `EMAIL_FROM`, `NOTIFY_EMAIL`.
 6. Uncomment the `routes` entry for `api.karshachamling.org` in `wrangler.jsonc`, then run
    `uv run pywrangler deploy --env production`.
-7. **Razorpay:** add a webhook to `https://api.karshachamling.org/donations/webhook` for the
-   events `payment.captured`, `order.paid` and `payment.failed`.
+7. **Razorpay (Live mode):** add a webhook to `<API URL>/donations/webhook` for the events
+   `payment.captured`, `order.paid`, `payment.failed` and `refund.processed`, with the same
+   secret as `RAZORPAY_WEBHOOK_SECRET`. The API URL is `https://api.karshachamling.org` once
+   step 6 is done, until then the Worker's `workers.dev` address. Then make one small real
+   donation and check that it shows in `/admin/donations`.
 8. **Recommended:** put Cloudflare Access (Zero Trust) in front of `karshachamling.org/admin*`.
 
 Schema changes go in a new numbered file in `migrations/`. Apply it with the same
@@ -79,7 +95,7 @@ Schema changes go in a new numbered file in `migrations/`. Apply it with the sam
 |---|---|---|
 | Public content | `GET /news?category=&featured=`, `/news/{slug}`, `/events?when=upcoming\|past\|all&order=date\|lunar&category=&featured=`, `/events/{slug}`, `/projects?featured=`, `/projects/{slug}`, `/guide`, `/pages`, `/pages/{slug}` | anyone (published only) |
 | Contact | `POST /contact` | anyone (Turnstile-protected) |
-| Donations | `POST /donations/order` (optional `project_id`), `/donations/verify`, `/donations/webhook` | anyone / Razorpay |
+| Donations | `POST /donations/order` (optional `project_id`), `/donations/verify`, `/donations/webhook` | anyone (orders Turnstile-protected) / Razorpay |
 | Auth | `POST /auth/login`, `/auth/logout`, `/auth/password`, `GET /auth/me` | — |
 | Content admin | `GET/POST /admin/{news,events,projects,guide,pages}`, `GET/PUT/DELETE /admin/{type}/{id}`, `POST /admin/{projects,guide}/reorder` | editor, admin |
 | Media | `GET/POST /admin/media`, `PATCH/DELETE /admin/media/{id}` | editor, admin |
@@ -101,7 +117,10 @@ sanitised on save. Admin responses include `updated_by` (who saved it last); pub
 - **Featured:** news, events and projects have `is_featured`. Only one item per type is
   featured; featuring a new one un-features the previous one.
 - **Donations** can name a published project (`project_id`). Deleting the project keeps the
-  donation and clears the link.
+  donation and clears the link. Donors must confirm Indian citizenship (`indian_citizen`), and a
+  PAN needs an address (80G). Refunds made in Razorpay are recorded in `refunded_paise` and
+  taken off the totals; the status stays `paid`. With Resend set up, the donor gets a thank-you
+  email and `NOTIFY_EMAIL` a notification. 80G receipts are not generated: use the CSV export.
 
 **Images:** each upload is stored in R2 as the original plus WebP versions 400, 1200 and
 2000 px wide. Uploads are limited to 15 MB. An image that is still in use can't be deleted
