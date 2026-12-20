@@ -392,13 +392,23 @@ attainment of enlightenment for the benefit of all sentient beings.</p></blockqu
             "title": "Getting to Zanskar",
             "cover_image_id": img["valley"],
             "summary": "Karsha lies across the valley from Padum, the main town of Zanskar.",
-            "body": "<h3>From Kargil</h3><p>The main road to Zanskar follows the Suru Valley and "
-            "crosses the Pensi La pass, near the Drang Drung Glacier, before descending to Padum.</p>"
-            "<h3>From Leh</h3><p>Travel west to Kargil first, then continue south to Zanskar. Most "
-            "visitors break the journey over two days.</p><h3>Arriving at Karsha</h3><p>From Padum "
-            "it is a short drive across the valley to Karsha village, followed by a walk up the "
-            "hillside to the monastery.</p><p>Mountain roads usually open in early summer and close "
-            "with the first heavy snow. Check road conditions locally before you set out.</p>",
+            "body": "<p>Zanskar can be reached by road from three directions: from Kargil, from Leh "
+            "and from Manali. Every route crosses high passes, so all three are open only in the "
+            "summer months.</p>"
+            "<h3>From Kargil</h3><p>The longest-established road follows the Suru Valley and "
+            "crosses the Pensi La pass (4,400 m), near the Drang Drung Glacier, before descending "
+            "to Padum.</p>"
+            "<h3>From Leh</h3><p>A newer road runs south from Nimmu along the Zanskar River gorge "
+            "directly to Padum, so you no longer need to go through Kargil. You can still travel "
+            "west to Kargil and take the Pensi La road instead.</p>"
+            "<h3>From Manali</h3><p>From Manali, go through the Atal Tunnel to Keylong and Darcha, "
+            "then cross the Shinku La pass (about 5,090 m) into Zanskar and follow the Lungnak "
+            "Valley down to Padum.</p>"
+            "<h3>Arriving at Karsha</h3><p>From Padum it is a short drive across the valley to "
+            "Karsha village, followed by a walk up the hillside to the monastery.</p><p>Mountain "
+            "roads usually open in early summer and close with the first heavy snow. The Leh and "
+            "Manali roads are newer, and some stretches may still be rough. Check road conditions "
+            "locally before you set out.</p>",
         },
         {
             "slug": "visiting-with-respect",
